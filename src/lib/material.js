@@ -20,39 +20,42 @@ function countsFromPlacement(placement) {
   return counts
 }
 
+const materialValue = (counts) => VALUE_ORDER.reduce((sum, role) => sum + counts[role] * PIECE_VALUES[role], 0)
+
+/**
+ * What one side has lost, by role. A piece *beyond* the starting count (a second
+ * queen, a third knight) can only have come from a promotion, and each of those
+ * accounts for one of that side's missing pawns -- a pawn that walked to the
+ * last rank wasn't captured, so it isn't shown as a trophy.
+ */
+function lostPieces(counts) {
+  const promoted = ['n', 'b', 'r', 'q'].reduce((sum, role) => sum + Math.max(0, counts[role] - STARTING_COUNTS[role]), 0)
+  const lost = []
+  for (const role of VALUE_ORDER) {
+    const missing =
+      role === 'p'
+        ? STARTING_COUNTS.p - counts.p - promoted
+        : STARTING_COUNTS[role] - counts[role]
+    if (missing > 0) lost.push({ role, count: missing })
+  }
+  return lost
+}
+
 const formatSigned = (value) => (value > 0 ? `+${value}` : value < 0 ? `${value}` : '')
 
 /**
  * capturedByWhite: black pieces missing from the board (i.e. White took them),
  * shown as trophies next to White. capturedByBlack is the mirror image.
- * whiteLabel/blackLabel are each side's own signed point differential, e.g.
- * "+1" for White and "-1" for Black when White is a pawn-for-nothing up... or
- * more precisely, whatever the net point swing actually is.
+ * whiteLabel/blackLabel are each side's signed material lead, measured from the
+ * pieces actually on the board (pawn 1, knight/bishop 3, rook 5, queen 9), so a
+ * promotion counts for exactly what it's worth.
  */
 export function materialSummary(placement) {
   const counts = countsFromPlacement(placement)
-  const capturedByWhite = []
-  const capturedByBlack = []
-  let whiteValue = 0
-  let blackValue = 0
-
-  for (const role of VALUE_ORDER) {
-    const takenFromBlack = STARTING_COUNTS[role] - counts.b[role]
-    const takenFromWhite = STARTING_COUNTS[role] - counts.w[role]
-    if (takenFromBlack > 0) {
-      capturedByWhite.push({ role, count: takenFromBlack })
-      whiteValue += takenFromBlack * PIECE_VALUES[role]
-    }
-    if (takenFromWhite > 0) {
-      capturedByBlack.push({ role, count: takenFromWhite })
-      blackValue += takenFromWhite * PIECE_VALUES[role]
-    }
-  }
-
-  const net = whiteValue - blackValue
+  const net = materialValue(counts.w) - materialValue(counts.b)
   return {
-    capturedByWhite,
-    capturedByBlack,
+    capturedByWhite: lostPieces(counts.b),
+    capturedByBlack: lostPieces(counts.w),
     whiteLabel: formatSigned(net),
     blackLabel: formatSigned(-net),
   }

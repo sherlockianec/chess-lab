@@ -3,8 +3,14 @@
 
 /**
  * Parse one `info ...` line into the bits the UI cares about. Returns null for
- * info lines that carry no depth/score (e.g. NNUE load messages), so callers can
- * skip them.
+ * info lines that carry no score (NNUE load messages, the `currmove` progress
+ * lines Stockfish prints during long searches, ...), so callers can skip them.
+ *
+ * Also returns null for lines about anything but the engine's *best* line: with
+ * a strength handicap (Skill Level / UCI_Elo) Stockfish quietly searches several
+ * lines at once and reports each of them as `multipv 2`, `multipv 3`, ... — and
+ * the last of those printed is the weakest, not the evaluation of the position.
+ * Bound scores (a search window failing high/low) aren't exact either.
  *
  * Example line:
  *   "info depth 12 seldepth 20 multipv 1 score cp 38 nodes 259129 nps 540979
@@ -14,10 +20,13 @@ export function parseInfoLine(line) {
   const depthMatch = line.match(/(?:^| )depth (\d+)/)
   const cpMatch = line.match(/ score cp (-?\d+)/)
   const mateMatch = line.match(/ score mate (-?\d+)/)
+  const multipvMatch = line.match(/ multipv (\d+)/)
   const pvMatch = line.match(/ pv (.+)$/)
   const nodesMatch = line.match(/ nodes (\d+)/)
 
-  if (!depthMatch && !cpMatch && !mateMatch) return null
+  if (!cpMatch && !mateMatch) return null
+  if (multipvMatch && Number(multipvMatch[1]) !== 1) return null
+  if (/ (?:lowerbound|upperbound)(?: |$)/.test(line)) return null
 
   return {
     depth: depthMatch ? Number(depthMatch[1]) : undefined,
@@ -62,7 +71,9 @@ export function scoreToWhitePerspective(info, turn) {
     // turns 0 into -0, which then fails a plain "> 0" direction check and reads
     // as "the other side is favored" regardless of who actually won. Handle it
     // as an explicit decisive result instead of letting that fall through.
-    if (info.mate === 0) return { mate: turn === 'w' ? -1 : 1 }
+    // `final` marks "this position already is checkmate" (as opposed to a forced
+    // mate still to come) so displays can show the result instead of "M1".
+    if (info.mate === 0) return { mate: turn === 'w' ? -1 : 1, final: true }
     return { mate: info.mate * sign }
   }
   if (typeof info.cp === 'number') return { cp: info.cp * sign }

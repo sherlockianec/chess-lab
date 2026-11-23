@@ -11,6 +11,18 @@
     <meta name="apple-mobile-web-app-title" content="Chess Lab" />
     <title>Chess Lab</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <script>
+      // Apply the saved theme before the app loads, so a light-theme page doesn't
+      // flash dark first. (The app itself keeps it in sync from then on.)
+      try {
+        var saved = JSON.parse(localStorage.getItem('chess-lab:settings:v1') || '{}')
+        if (saved.theme === 'light') {
+          document.documentElement.dataset.theme = 'light'
+          document.documentElement.style.colorScheme = 'light'
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#f2ead9')
+        }
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

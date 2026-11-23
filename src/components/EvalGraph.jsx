@@ -10,6 +10,7 @@ function whitePercent(ev) {
 
 function formatEval(ev) {
   if (!ev) return '—'
+  if (typeof ev.mate === 'number' && ev.final) return ev.mate > 0 ? '1-0 (checkmate)' : '0-1 (checkmate)'
   if (typeof ev.mate === 'number') return `M${Math.abs(ev.mate)}`
   if (typeof ev.cp === 'number') {
     const pawns = ev.cp / 100

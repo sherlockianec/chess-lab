@@ -8,7 +8,7 @@
 // So for the two tiers below that floor (Beginner, Easy) this app adds two more
 // layers on top of the engine's own weakest setting: a very low depth cap, and a
 // chance for the app itself to play a uniformly random legal move instead of
-// Stockfish's suggestion (see chooseEngineMove() in hooks/useStockfish.js). Both
+// Stockfish's suggestion (see requestMove() in hooks/useStockfish.js). Both
 // are applied transparently and explained in the UI — this file never claims a
 // tier corresponds to an exact, calibrated Elo rating.
 

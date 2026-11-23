@@ -7,10 +7,15 @@ import { Chessground } from '@lichess-org/chessground'
  * it in sync with props via `.set()` — Chessground does its own diffing/animation
  * internally, so this just forwards whatever changed.
  *
- * Imperative methods (dragNewPiece, setPieces, forceSync, getFen) are exposed via
- * a ref for the few things that genuinely need to reach into the live instance:
- * the piece palette starting a drag, and the editor/promotion flows correcting the
- * board after a change React's prop diff wouldn't otherwise catch.
+ * Imperative methods (dragNewPiece, setPieces, forceSync, getFen, cancelPremove)
+ * are exposed via a ref for the few things that genuinely need to reach into the
+ * live instance: the piece palette starting a drag, and the editor/promotion flows
+ * correcting the board after a change React's prop diff wouldn't otherwise catch.
+ *
+ * Premoves: while it's the opponent's turn the player can queue one move
+ * (Chessground draws it in blue). As soon as the turn comes back — the new
+ * position and its legal moves have been applied — the queued move is played if
+ * it's still legal, and dropped if not.
  */
 const Board = forwardRef(function Board(
   {
@@ -24,6 +29,7 @@ const Board = forwardRef(function Board(
     movableColor,
     dests,
     showDests = true,
+    premovable = false,
     deleteOnDropOff = false,
     onMove,
     onSelect,
@@ -33,6 +39,7 @@ const Board = forwardRef(function Board(
 ) {
   const hostRef = useRef(null)
   const cgRef = useRef(null)
+  const appliedFenRef = useRef(fen)
 
   // Mount once. Callbacks are read from refs inside so this effect never needs to
   // re-run just because a parent re-created a handler function.
@@ -59,6 +66,7 @@ const Board = forwardRef(function Board(
           after: (orig, dest) => callbacksRef.current.onMove?.(orig, dest),
         },
       },
+      premovable: { enabled: premovable },
       draggable: { enabled: !viewOnly, showGhost: true, deleteOnDropOff },
       events: {
         select: (key) => callbacksRef.current.onSelect?.(key),
@@ -66,6 +74,7 @@ const Board = forwardRef(function Board(
       },
     })
     cgRef.current = cg
+    appliedFenRef.current = fen
     return () => cg.destroy()
     // Intentionally mount-only: every prop that can change afterwards is applied
     // through the sync effect below via cg.set(), matching how Chessground itself
@@ -74,11 +83,13 @@ const Board = forwardRef(function Board(
   }, [])
 
   // Keep the live instance in sync with whatever React thinks the position/config
-  // should be. Chessground compares against its own internal state, so passing
-  // the same fen twice in a row is a harmless no-op.
+  // should be. The position itself is only re-applied when it actually changed:
+  // re-applying it also wipes any arrows/circles the user has drawn, which used to
+  // happen on every clock tick.
   useEffect(() => {
-    cgRef.current?.set({
-      fen,
+    const cg = cgRef.current
+    if (!cg) return
+    const config = {
       orientation,
       turnColor,
       check,
@@ -90,9 +101,17 @@ const Board = forwardRef(function Board(
         dests,
         showDests,
       },
+      premovable: { enabled: premovable },
       draggable: { enabled: !viewOnly, deleteOnDropOff },
-    })
-  }, [fen, orientation, turnColor, check, lastMove, viewOnly, free, movableColor, dests, showDests, deleteOnDropOff])
+    }
+    if (fen !== appliedFenRef.current) {
+      config.fen = fen
+      appliedFenRef.current = fen
+    }
+    cg.set(config)
+    if (!premovable || viewOnly) cg.cancelPremove()
+    else if (movableColor === turnColor && dests?.size) cg.playPremove()
+  }, [fen, orientation, turnColor, check, lastMove, viewOnly, free, movableColor, dests, showDests, premovable, deleteOnDropOff])
 
   useImperativeHandle(ref, () => ({
     dragNewPiece(piece, event, force) {
@@ -106,7 +125,12 @@ const Board = forwardRef(function Board(
     },
     /** Force a full re-sync even when the `fen` prop hasn't changed (e.g. a cancelled promotion). */
     forceSync(nextFen) {
-      cgRef.current?.set({ fen: nextFen ?? fen })
+      const target = nextFen ?? fen
+      appliedFenRef.current = target
+      cgRef.current?.set({ fen: target })
+    },
+    cancelPremove() {
+      cgRef.current?.cancelPremove()
     },
   }))
 

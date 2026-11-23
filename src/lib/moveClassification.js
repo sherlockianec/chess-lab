@@ -10,6 +10,8 @@
 // tense position) rather than a full second engine line. Treat the exact
 // thresholds as a reasonable default, not a calibrated standard.
 
+import { START_FEN, positionKey } from './fen.js'
+
 const LABELS = {
   brilliant: 'Brilliant',
   great: 'Great',
@@ -74,6 +76,9 @@ function materialFor(placement, color) {
  */
 export function classifyMoves(positions, evals) {
   const results = {}
+  // "Book" only means something for a game that began from the normal starting
+  // position -- not for one set up in the editor or pasted with a FEN header.
+  const fromStandardStart = positions.length > 0 && positionKey(positions[0].fen) === positionKey(START_FEN)
 
   for (let i = 1; i < positions.length; i++) {
     const beforeEv = evals[i - 1]
@@ -102,7 +107,7 @@ export function classifyMoves(positions, evals) {
       } else {
         key = 'best'
       }
-    } else if (i <= BOOK_PLIES && loss <= 50) {
+    } else if (fromStandardStart && i <= BOOK_PLIES && loss <= 50) {
       key = 'book'
     } else if (loss <= 15) {
       key = 'excellent'

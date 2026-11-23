@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import EvalGraph from './EvalGraph.jsx'
 import MoveQualityBadge from './MoveQualityBadge.jsx'
 import { MOVE_QUALITY_ORDER, qualityInfo, summarizeByColor } from '../lib/moveClassification.js'
+import { pairMoves } from '../lib/moveList.js'
 
 export default function ReviewPanel({
   positions,
@@ -55,14 +56,9 @@ export default function ReviewPanel({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onPrev, onNext, onGoTo, positions.length])
 
-  const pairs = []
-  for (let i = 0; i < sanList.length; i += 2) {
-    pairs.push({
-      number: i / 2 + 1,
-      white: { ply: i + 1, san: sanList[i] },
-      black: sanList[i + 1] ? { ply: i + 2, san: sanList[i + 1] } : null,
-    })
-  }
+  // Numbered from the game's real starting position: a game set up in the editor
+  // (or a PGN with a FEN header) can begin mid-game and with Black to move.
+  const pairs = pairMoves(sanList, positions[0].fen)
 
   const handleCopy = async () => {
     try {
@@ -152,16 +148,24 @@ export default function ReviewPanel({
         ) : (
           <ol ref={listRef} className="move-history__list move-history__list--review">
             {pairs.map((p) => (
-              <li key={p.number} ref={index === p.white.ply || index === p.black?.ply ? currentMoveRef : null}>
+              <li key={p.number} ref={index === p.white?.ply || index === p.black?.ply ? currentMoveRef : null}>
                 <span className="move-history__num">{p.number}.</span>
-                <button
-                  type="button"
-                  className={`move-history__move${index === p.white.ply ? ' is-current' : ''}`}
-                  onClick={() => onGoTo(p.white.ply)}
-                >
-                  {p.white.san}
-                </button>
-                <MoveQualityBadge classification={classifications[p.white.ply]} size="sm" />
+                {p.white ? (
+                  <>
+                    <button
+                      type="button"
+                      className={`move-history__move${index === p.white.ply ? ' is-current' : ''}`}
+                      onClick={() => onGoTo(p.white.ply)}
+                    >
+                      {p.white.san}
+                    </button>
+                    <MoveQualityBadge classification={classifications[p.white.ply]} size="sm" />
+                  </>
+                ) : (
+                  <span className="move-history__move move-history__move--placeholder" aria-hidden="true">
+                    …
+                  </span>
+                )}
                 {p.black && (
                   <>
                     <button

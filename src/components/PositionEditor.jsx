@@ -1,22 +1,40 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   EMPTY_FEN,
   START_FEN,
   buildFen,
+  deriveCastlingRights,
   hasCastlingRight,
+  normalizeFenInput,
   parseFen,
   possibleEpSquares,
   withCastlingRight,
 } from '../lib/fen.js'
 
+const CASTLING_OPTIONS = [
+  { letter: 'K', label: 'White O-O', needs: 'the white king on e1 and a white rook on h1' },
+  { letter: 'Q', label: 'White O-O-O', needs: 'the white king on e1 and a white rook on a1' },
+  { letter: 'k', label: 'Black O-O', needs: 'the black king on e8 and a black rook on h8' },
+  { letter: 'q', label: 'Black O-O-O', needs: 'the black king on e8 and a black rook on a8' },
+]
+
 export default function PositionEditor({ fen, onChange, onResetToInitial, validationError }) {
   const parsed = parseFen(fen)
+  const possibleCastling = deriveCastlingRights(parsed.placement)
   const [fenDraft, setFenDraft] = useState(fen)
+  const [syncedFen, setSyncedFen] = useState(fen)
+  const [loadError, setLoadError] = useState(null)
   const [copyLabel, setCopyLabel] = useState('Copy FEN')
 
-  // Keep the editable FEN textbox following the real position, but only while the
-  // user isn't actively mid-edit of it (avoided by only syncing on mount / explicit resets).
-  useEffect(() => setFenDraft(fen), [fen])
+  // Keep the editable FEN textbox following the real position whenever the
+  // position changes from anywhere else (board edits, presets, toggles). Done
+  // while rendering rather than in an effect, so the box never shows a stale
+  // value for a frame.
+  if (fen !== syncedFen) {
+    setSyncedFen(fen)
+    setFenDraft(fen)
+    setLoadError(null)
+  }
 
   const setField = (patch) => onChange(buildFen({ ...parsed, ...patch }))
 
@@ -26,7 +44,17 @@ export default function PositionEditor({ fen, onChange, onResetToInitial, valida
     setField({ turn, ep: '-' })
   }
 
-  const handleLoadFen = () => onChange(fenDraft.trim())
+  const handleLoadFen = () => {
+    const result = normalizeFenInput(fenDraft)
+    if (!result.ok) {
+      setLoadError(result.error)
+      return
+    }
+    setLoadError(null)
+    onChange(result.fen)
+    // Show the normalized form even if it happens to equal the current position.
+    setFenDraft(result.fen)
+  }
 
   const handleCopyFen = async () => {
     try {
@@ -81,38 +109,24 @@ export default function PositionEditor({ fen, onChange, onResetToInitial, valida
       <fieldset className="field-group">
         <legend>Castling rights</legend>
         <div className="checkbox-grid">
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={hasCastlingRight(parsed.castling, 'K')}
-              onChange={(e) => setField({ castling: withCastlingRight(parsed.castling, 'K', e.target.checked) })}
-            />
-            White O-O
-          </label>
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={hasCastlingRight(parsed.castling, 'Q')}
-              onChange={(e) => setField({ castling: withCastlingRight(parsed.castling, 'Q', e.target.checked) })}
-            />
-            White O-O-O
-          </label>
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={hasCastlingRight(parsed.castling, 'k')}
-              onChange={(e) => setField({ castling: withCastlingRight(parsed.castling, 'k', e.target.checked) })}
-            />
-            Black O-O
-          </label>
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={hasCastlingRight(parsed.castling, 'q')}
-              onChange={(e) => setField({ castling: withCastlingRight(parsed.castling, 'q', e.target.checked) })}
-            />
-            Black O-O-O
-          </label>
+          {CASTLING_OPTIONS.map(({ letter, label, needs }) => {
+            const possible = hasCastlingRight(possibleCastling, letter)
+            return (
+              <label
+                key={letter}
+                className={`checkbox-label${possible ? '' : ' is-disabled'}`}
+                title={possible ? undefined : `Needs ${needs}.`}
+              >
+                <input
+                  type="checkbox"
+                  disabled={!possible}
+                  checked={possible && hasCastlingRight(parsed.castling, letter)}
+                  onChange={(e) => setField({ castling: withCastlingRight(parsed.castling, letter, e.target.checked) })}
+                />
+                {label}
+              </label>
+            )
+          })}
         </div>
       </fieldset>
 
@@ -141,8 +155,19 @@ export default function PositionEditor({ fen, onChange, onResetToInitial, valida
           className="fen-input"
           rows={2}
           value={fenDraft}
-          onChange={(e) => setFenDraft(e.target.value)}
+          onChange={(e) => {
+            setFenDraft(e.target.value)
+            setLoadError(null)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault()
+              handleLoadFen()
+            }
+          }}
           spellCheck={false}
+          aria-invalid={!!loadError}
+          aria-describedby={loadError ? 'fen-load-error' : undefined}
         />
         <div className="button-row">
           <button type="button" className="btn btn--ghost" onClick={handleLoadFen}>
@@ -152,6 +177,11 @@ export default function PositionEditor({ fen, onChange, onResetToInitial, valida
             {copyLabel}
           </button>
         </div>
+        {loadError && (
+          <p className="validation-error" id="fen-load-error" role="alert">
+            {loadError}
+          </p>
+        )}
       </fieldset>
 
       {validationError && (

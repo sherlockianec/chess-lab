@@ -23,20 +23,21 @@ import { useStockfish } from './hooks/useStockfish.js'
 import { useClock } from './hooks/useClock.js'
 import { useGameReview } from './hooks/useGameReview.js'
 import { useLocalStorage } from './hooks/useLocalStorage.js'
-import { START_FEN, buildFen, deriveCastlingRights, parseFen } from './lib/fen.js'
+import { START_FEN, buildFen, fenTurn, mergeCastlingRights, parseFen, sanitizeCastling } from './lib/fen.js'
 import { validatePosition } from './lib/positionValidation.js'
 import { resolveTimeControl } from './lib/timeControl.js'
 import { getTier } from './lib/difficulty.js'
 import { buildPgn, parsePgn } from './lib/pgn.js'
 import { materialSummary } from './lib/material.js'
 import { classifyMoves } from './lib/moveClassification.js'
+import { describeResult, hasOnlyKing, pgnResultTag } from './lib/result.js'
 import { opponentOf, toFullColor } from './lib/color.js'
 import './App.css'
 
 const DEFAULT_SETTINGS = {
   editorFen: START_FEN,
   orientation: 'white',
-  playerColor: 'white', // 'white' | 'black' | 'watch'
+  playerColor: 'white', // 'white' | 'black' | 'human' | 'watch'
   engineMovesFirst: false,
   difficultyTierId: 'medium',
   movetimeMs: getTier('medium').defaultMovetimeMs,
@@ -49,34 +50,15 @@ const DEFAULT_SETTINGS = {
   pieceSet: 'classic', // 'classic' | 'newfigures' | 'uzbek'
 }
 
-function describeResult(result) {
-  if (!result.over) return null
-  const winnerName = result.winner === 'w' ? 'White' : result.winner === 'b' ? 'Black' : null
-  switch (result.reason) {
-    case 'checkmate':
-      return `Checkmate — ${winnerName} wins.`
-    case 'stalemate':
-      return 'Stalemate — draw.'
-    case 'insufficient-material':
-      return 'Draw — insufficient material to checkmate.'
-    case 'repetition':
-      return 'Draw — threefold repetition.'
-    case 'fifty-move':
-      return 'Draw — fifty-move rule.'
-    case 'resignation':
-      return `${winnerName === 'White' ? 'Black' : 'White'} resigned — ${winnerName} wins.`
-    case 'timeout':
-      return `Time forfeit — ${winnerName} wins.`
-    default:
-      return 'Game over.'
-  }
-}
+const THEME_COLORS = { dark: '#0d1a2a', light: '#f2ead9' }
 
-function pgnResultTag(result) {
-  if (!result.over) return '*'
-  if (result.winner === 'w') return '1-0'
-  if (result.winner === 'b') return '0-1'
-  return '1/2-1/2'
+// A resignation or a flag ends the game for good; the board-decided results
+// (checkmate, stalemate, the draw rules) can still be taken back to try again.
+const FINAL_RESULTS = new Set(['resignation', 'timeout', 'timeout-vs-insufficient'])
+
+const pgnDate = () => {
+  const d = new Date()
+  return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`
 }
 
 export default function App() {
@@ -88,7 +70,7 @@ export default function App() {
   const [pendingPromotion, setPendingPromotion] = useState(null) // { from, to, color }
   const [resignedBy, setResignedBy] = useState(null) // 'w' | 'b' | null
   const [gameSessionId, setGameSessionId] = useState(0)
-  const [modalDismissed, setModalDismissed] = useState(false)
+  const [dismissedResultKey, setDismissedResultKey] = useState(null)
 
   const boardRef = useRef(null)
   const engine = useStockfish()
@@ -101,40 +83,45 @@ export default function App() {
   const clock = useClock({
     startMs: resolvedTimeControl?.startMs ?? 0,
     incrementMs: resolvedTimeControl?.incrementMs ?? 0,
-    enabled: phase === 'playing' && !!resolvedTimeControl,
   })
+  const clockOn = phase === 'playing' && !!resolvedTimeControl
 
   const result = useMemo(() => {
     if (resignedBy) return { over: true, reason: 'resignation', winner: opponentOf(resignedBy) }
-    if (clock.flagged) return { over: true, reason: 'timeout', winner: opponentOf(clock.flagged) }
+    if (clockOn && clock.flagged) {
+      const opponent = opponentOf(clock.flagged)
+      // Running out of time only loses if the opponent could still, in principle,
+      // checkmate; against a bare king it's a draw.
+      if (hasOnlyKing(game.fen, opponent)) {
+        return { over: true, reason: 'timeout-vs-insufficient', winner: null, flagged: clock.flagged }
+      }
+      return { over: true, reason: 'timeout', winner: opponent, flagged: clock.flagged }
+    }
     return game.status
-  }, [resignedBy, clock.flagged, game.status])
+  }, [resignedBy, clockOn, clock.flagged, game.status, game.fen])
 
-  // Match the document's native form-control rendering (scrollbars, checkboxes,
-  // ...) to whichever theme is active.
+  // Theme: set on <html> too, so the page background behind/around the app (and
+  // the browser's own UI color on mobile) follows it, not just the app container.
   useEffect(() => {
-    document.documentElement.style.colorScheme = settings.theme
+    const root = document.documentElement
+    root.style.colorScheme = settings.theme
+    root.dataset.theme = settings.theme
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLORS[settings.theme] ?? THEME_COLORS.dark)
   }, [settings.theme])
 
-  // Start the clock for whoever is to move exactly once per new game. gameSessionId
-  // (bumped by Start/Restart) is the real trigger; game.turn is read fresh here
-  // rather than listed as a dependency, since we only ever want this on session change.
+  // The clock follows the game: it runs for whoever is to move (also right after
+  // an undo/redo or a fresh start) and stops the moment the game is over or the
+  // game is left for the editor/review.
+  const { stop: stopClock, switchTo: switchClockTo } = clock
   useEffect(() => {
-    if (phase === 'playing' && resolvedTimeControl) clock.startTurn(game.turn)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gameSessionId, phase])
+    if (!clockOn || result.over) stopClock()
+    else switchClockTo(game.turn)
+  }, [clockOn, result.over, game.turn, gameSessionId, stopClock, switchClockTo])
 
+  // The moment the game ends (checkmate, draw, resignation, or flag), cancel any
+  // engine search still running.
   useEffect(() => {
-    setModalDismissed(false)
-  }, [gameSessionId])
-
-  // The moment the game ends (checkmate, draw, resignation, or flag), stop the
-  // clock and cancel any engine search still running.
-  useEffect(() => {
-    if (result.over) {
-      clock.stop()
-      engine.stop()
-    }
+    if (result.over) engine.stop()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result.over])
 
@@ -153,11 +140,13 @@ export default function App() {
       return played
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [game, resolvedTimeControl],
+    [game.makeMove, resolvedTimeControl, clock.onMoveMade],
   )
 
   // Drive the engine: whenever it's the engine's move, ask for one; whenever it's
   // the human's move and the eval toggle is on, run a background analysis instead.
+  // gameSessionId is a dependency so Restart always re-asks, even when the
+  // position (and so game.fen) didn't change.
   useEffect(() => {
     if (phase !== 'playing' || result.over || pendingPromotion || engine.status !== 'ready') return undefined
 
@@ -201,6 +190,7 @@ export default function App() {
   }, [
     phase,
     game.fen,
+    gameSessionId,
     result.over,
     pendingPromotion,
     engine.status,
@@ -220,8 +210,7 @@ export default function App() {
       for (let i = 0; i < review.positions.length; i++) {
         if (cancelled) return
         const posFen = review.positions[i].fen
-        const turn = posFen.split(' ')[1] === 'b' ? 'b' : 'w'
-        const ev = await engine.evaluatePosition(posFen, turn, 400)
+        const ev = await engine.evaluatePosition(posFen, fenTurn(posFen), 400)
         if (cancelled) return
         review.recordEval(i, ev)
       }
@@ -237,13 +226,14 @@ export default function App() {
   // --- Position editor handlers ---------------------------------------------
 
   const handleEditorFenChange = (fen) => {
-    setSettings((s) => ({ ...s, editorFen: fen }))
+    setSettings((s) => ({ ...s, editorFen: sanitizeCastling(fen) }))
     setValidationError(null)
   }
 
   const handleEditorBoardChange = (placement) => {
     const parsed = parseFen(settings.editorFen)
-    handleEditorFenChange(buildFen({ ...parsed, placement, castling: deriveCastlingRights(placement) }))
+    const castling = mergeCastlingRights(parsed.castling, parsed.placement, placement)
+    handleEditorFenChange(buildFen({ ...parsed, placement, castling }))
   }
 
   const handleEraserToggle = () => setActiveTool((t) => (t === 'eraser' ? null : 'eraser'))
@@ -259,7 +249,9 @@ export default function App() {
     if (placement) handleEditorBoardChange(placement)
   }
 
-  const handlePaletteDragStart = (piece, event) => boardRef.current?.dragNewPiece(piece, event)
+  // `force` lets a dragged-in piece replace whatever is already on the target
+  // square, the way a board editor is expected to behave.
+  const handlePaletteDragStart = (piece, event) => boardRef.current?.dragNewPiece(piece, event, true)
 
   const handleResetEditor = () => handleEditorFenChange(initialEditorFen)
 
@@ -284,18 +276,35 @@ export default function App() {
       setPendingPromotion({ from: orig, to: dest, color: game.turn })
       return
     }
-    applyMove({ from: orig, to: dest }, game.turn)
+    // Chessground has already moved the piece on screen; put it back if the
+    // game didn't accept the move after all.
+    if (!applyMove({ from: orig, to: dest }, game.turn)) boardRef.current?.forceSync(game.fen)
   }
 
   const handlePromotionPick = (role) => {
     if (!pendingPromotion) return
-    applyMove({ from: pendingPromotion.from, to: pendingPromotion.to, promotion: role }, pendingPromotion.color)
+    const played = applyMove(
+      { from: pendingPromotion.from, to: pendingPromotion.to, promotion: role },
+      pendingPromotion.color,
+    )
+    if (!played) boardRef.current?.forceSync(game.fen)
     setPendingPromotion(null)
   }
 
-  const handlePromotionCancel = () => {
+  const handlePromotionCancel = useCallback(() => {
     setPendingPromotion(null)
     boardRef.current?.forceSync(game.fen)
+  }, [game.fen])
+
+  const beginSession = (fen) => {
+    boardRef.current?.cancelPremove()
+    setActiveTool(null)
+    setPendingPromotion(null)
+    setResignedBy(null)
+    game.resetTo(fen)
+    engine.newGame()
+    clock.reset()
+    setGameSessionId((n) => n + 1)
   }
 
   const handleStartGame = () => {
@@ -305,22 +314,18 @@ export default function App() {
       return
     }
     setValidationError(null)
-    setActiveTool(null)
-    setPendingPromotion(null)
-    setResignedBy(null)
-
-    game.resetTo(validation.fen)
-    engine.newGame()
+    beginSession(validation.fen)
     setSettings((s) => ({
       ...s,
+      editorFen: validation.fen,
       // 2 Players keeps White at the bottom: the board never turns, only the pieces do.
       orientation: s.playerColor === 'black' ? 'black' : 'white',
     }))
     setPhase('playing')
-    setGameSessionId((n) => n + 1)
   }
 
   const handleUndo = () => {
+    boardRef.current?.cancelPremove()
     engine.stop()
     // Only skip back an extra ply to get past the engine's reply when there's
     // actually an engine involved -- in human-vs-human play every ply was
@@ -330,16 +335,13 @@ export default function App() {
     game.undo(takingBackOwnReply ? 2 : 1)
   }
 
-  const handleRedo = () => game.redo()
-
-  const handleRestart = () => {
-    setActiveTool(null)
-    setPendingPromotion(null)
-    setResignedBy(null)
-    game.resetTo(game.startFen)
-    engine.newGame()
-    setGameSessionId((n) => n + 1)
+  const handleRedo = () => {
+    boardRef.current?.cancelPremove()
+    engine.stop()
+    game.redo()
   }
+
+  const handleRestart = () => beginSession(game.startFen)
 
   const handleResign = () => {
     if (settings.playerColor === 'watch' || result.over) return
@@ -352,33 +354,39 @@ export default function App() {
     setPendingPromotion(null)
     setActiveTool(null)
     setResignedBy(null)
-    setInitialEditorFen(game.fen)
-    setSettings((s) => ({ ...s, editorFen: game.fen }))
+    // Mid-game, carry the current position over to edit and continue from. Once
+    // the game is over, go back to the position it started from instead -- a
+    // checkmated or stalemated final position is no use as a new start.
+    const fen = result.over ? game.startFen : game.fen
+    setInitialEditorFen(fen)
+    setSettings((s) => ({ ...s, editorFen: fen }))
     setPhase('setup')
   }
 
+  const pgnHeadersForCurrentGame = () => {
+    const tier = settings.difficultyTierId === 'custom' ? 'Custom' : getTier(settings.difficultyTierId).label
+    const engineLabel = `Stockfish (${tier})`
+    const base = { Event: 'Chess Lab game', Site: 'Chess Lab', Date: pgnDate() }
+    if (settings.playerColor === 'human') {
+      return { ...base, White: 'White', Black: 'Black', Result: pgnResultTag(result) }
+    }
+    const humanLabel = 'Human'
+    return {
+      ...base,
+      White: settings.playerColor === 'white' ? humanLabel : engineLabel,
+      Black: settings.playerColor === 'black' ? humanLabel : engineLabel,
+      Result: pgnResultTag(result),
+    }
+  }
+
   const handleAnalyzeCurrentGame = () => {
-    review.load(game.moveRecords, null)
+    review.load(game.moveRecords, pgnHeadersForCurrentGame())
     setPhase('review')
   }
 
   const handleExitReview = () => {
     review.clear()
     setPhase('setup')
-  }
-
-  const pgnHeadersForCurrentGame = () => {
-    const engineLabel = 'Stockfish'
-    if (settings.playerColor === 'human') {
-      return { Event: 'Chess Lab game', White: 'White', Black: 'Black', Result: pgnResultTag(result) }
-    }
-    const humanLabel = 'Human'
-    return {
-      Event: 'Chess Lab game',
-      White: settings.playerColor === 'black' ? engineLabel : settings.playerColor === 'watch' ? engineLabel : humanLabel,
-      Black: settings.playerColor === 'white' ? engineLabel : settings.playerColor === 'watch' ? engineLabel : humanLabel,
-      Result: pgnResultTag(result),
-    }
   }
 
   // --- Board props --------------------------------------------------------
@@ -405,12 +413,20 @@ export default function App() {
     return map
   }, [isHumanTurnNow, game.chess])
 
+  // In the editor, an armed palette piece (or the eraser) turns taps into
+  // placements, so board pieces stop being draggable/selectable meanwhile --
+  // otherwise tapping an occupied square also selected that piece, and the next
+  // tap moved it instead of placing a new one.
   const movableColor =
-    phase === 'setup' || settings.playerColor === 'human'
-      ? 'both'
-      : settings.playerColor === 'watch'
+    phase === 'setup'
+      ? activeTool
         ? undefined
-        : toFullColor(humanColorLetter)
+        : 'both'
+      : settings.playerColor === 'human'
+        ? 'both'
+        : settings.playerColor === 'watch'
+          ? undefined
+          : toFullColor(humanColorLetter)
 
   const reviewPosition = phase === 'review' && review.active ? review.positions[review.index] : null
   const reviewChess = useMemo(() => (reviewPosition ? new Chess(reviewPosition.fen) : null), [reviewPosition])
@@ -418,17 +434,16 @@ export default function App() {
   const boardFen = phase === 'setup' ? settings.editorFen : phase === 'review' ? reviewPosition?.fen ?? START_FEN : game.fen
   const boardTurnLetter =
     phase === 'setup' ? parseFen(settings.editorFen).turn : phase === 'review' ? reviewChess?.turn() ?? 'w' : game.turn
-  const inCheck =
-    phase === 'playing' ? !result.over && game.chess.isCheck() : phase === 'review' ? !!reviewChess?.isCheck() : false
+  // Includes a checkmated king, which stays highlighted once the game is over.
+  const inCheck = phase === 'playing' ? game.chess.isCheck() : phase === 'review' ? !!reviewChess?.isCheck() : false
 
-  const boardLastMove =
-    phase === 'playing'
-      ? game.lastMove
-        ? [game.lastMove.from, game.lastMove.to]
-        : undefined
-      : phase === 'review' && reviewPosition?.from
-        ? [reviewPosition.from, reviewPosition.to]
-        : undefined
+  // Memoized so the board isn't re-synced (and drawn arrows wiped) on renders
+  // where the last move didn't actually change.
+  const boardLastMove = useMemo(() => {
+    if (phase === 'playing') return game.lastMove ? [game.lastMove.from, game.lastMove.to] : undefined
+    if (phase === 'review' && reviewPosition?.from) return [reviewPosition.from, reviewPosition.to]
+    return undefined
+  }, [phase, game.lastMove, reviewPosition])
 
   // Lifted up (rather than computed inside ReviewPanel) so the on-board marker
   // below can use the same result without a second pass over the same data.
@@ -446,12 +461,19 @@ export default function App() {
   const evalBarValue = phase === 'review' ? review.evals[review.index] : engine.evaluation
 
   const bannerInfo = result.over
-    ? { message: describeResult(result), tone: 'result' }
+    ? { message: describeResult(result).sentence, tone: 'result' }
     : inCheck
       ? { message: 'Check!', tone: 'warning' }
       : engine.thinking
         ? { message: 'Stockfish is thinking…', tone: 'info' }
         : { message: null, tone: 'info' }
+
+  const resultKey = phase === 'playing' && result.over ? `${gameSessionId}|${game.fen}|${result.reason}` : null
+  const handleCloseModal = useCallback(() => setDismissedResultKey(resultKey), [resultKey])
+
+  const undoLocked = result.over && FINAL_RESULTS.has(result.reason)
+  const premovable =
+    phase === 'playing' && !result.over && (settings.playerColor === 'white' || settings.playerColor === 'black')
 
   return (
     <div className={`app-shell piece-set-${settings.pieceSet}`} data-theme={settings.theme}>
@@ -479,13 +501,7 @@ export default function App() {
             position="top"
           />
 
-          <ClockDisplay
-            remaining={clock.remaining}
-            activeColor={clock.activeColor}
-            flagged={clock.flagged}
-            orientation={settings.orientation}
-            visible={phase === 'playing' && !!resolvedTimeControl}
-          />
+          <ClockDisplay clock={clock.clock} orientation={settings.orientation} visible={clockOn} />
 
           <div className="board-area">
             <EvalBar evaluation={evalBarValue} visible={(phase === 'playing' && settings.showEval) || phase === 'review'} />
@@ -495,13 +511,14 @@ export default function App() {
                 fen={boardFen}
                 orientation={settings.orientation}
                 turnColor={toFullColor(boardTurnLetter)}
-                check={inCheck ? toFullColor(phase === 'review' ? reviewChess.turn() : game.turn) : false}
+                check={inCheck ? toFullColor(boardTurnLetter) : false}
                 lastMove={boardLastMove}
                 free={phase === 'setup'}
                 movableColor={movableColor}
                 dests={phase === 'playing' ? dests : undefined}
                 viewOnly={phase === 'review' || (phase === 'playing' && (settings.playerColor === 'watch' || result.over))}
                 showDests={settings.showDests}
+                premovable={premovable}
                 deleteOnDropOff={phase === 'setup'}
                 onMove={phase === 'playing' ? handleBoardMove : undefined}
                 onSelect={phase === 'setup' ? handleEditorSquareSelect : undefined}
@@ -543,7 +560,13 @@ export default function App() {
                 onEraserToggle={handleEraserToggle}
                 onDragStart={handlePaletteDragStart}
               />
-              <p className="hint-text">Drag a piece onto the board, or tap a piece then tap a square to place it.</p>
+              <p className="hint-text">
+                {activeTool
+                  ? activeTool === 'eraser'
+                    ? 'Eraser on: tap pieces to remove them. Tap the eraser again to go back to moving pieces.'
+                    : `Tap squares to place a ${activeTool.color} ${activeTool.role}. Tap it again in the palette to go back to moving pieces.`
+                  : 'Drag pieces around, drag one in from the palette, or tap a palette piece and then tap squares to place it.'}
+              </p>
             </>
           )}
 
@@ -556,10 +579,15 @@ export default function App() {
           {phase !== 'review' && <GameStatusBanner message={bannerInfo.message} tone={bannerInfo.tone} thinking={engine.thinking} />}
 
           {engine.status === 'error' && (
-            <p className="engine-error" role="alert">
-              {engine.errorMessage || 'The chess engine failed to load.'} Try reloading the page — if it keeps
-              happening, your browser may not support WebAssembly.
-            </p>
+            <div className="engine-error" role="alert">
+              <p>
+                {engine.errorMessage || 'The chess engine failed to load.'} If it keeps happening, try reloading the
+                page — your browser may not support WebAssembly.
+              </p>
+              <button type="button" className="btn btn--ghost" onClick={engine.restart}>
+                Restart engine
+              </button>
+            </div>
           )}
         </div>
 
@@ -583,6 +611,7 @@ export default function App() {
                   onChange={(playerColor) => setSettings((s) => ({ ...s, playerColor }))}
                   engineMovesFirst={settings.engineMovesFirst}
                   onEngineMovesFirstChange={(v) => setSettings((s) => ({ ...s, engineMovesFirst: v }))}
+                  sideToMove={parseFen(settings.editorFen).turn}
                 />
                 <TimerPanel
                   timeControl={settings.timeControl}
@@ -655,12 +684,13 @@ export default function App() {
           {phase === 'playing' && (
             <>
               <GameControls
-                canUndo={game.canUndo}
+                canUndo={game.canUndo && !undoLocked}
                 onUndo={handleUndo}
-                canRedo={game.canRedo}
+                canRedo={game.canRedo && !undoLocked}
                 onRedo={handleRedo}
                 onRestart={handleRestart}
                 onResign={handleResign}
+                canResign={settings.playerColor !== 'watch'}
                 onReturnToEditor={handleReturnToEditor}
                 gameOver={result.over}
                 showDests={settings.showDests}
@@ -670,7 +700,7 @@ export default function App() {
                 showHistory={settings.showHistory}
                 onToggleShowHistory={(v) => setSettings((s) => ({ ...s, showHistory: v }))}
               />
-              <MoveHistory history={game.history} visible={settings.showHistory} />
+              <MoveHistory history={game.history} startFen={game.startFen} visible={settings.showHistory} />
               <section className="panel-section">
                 <h2 className="panel-heading">Current FEN</h2>
                 <textarea
@@ -721,9 +751,9 @@ export default function App() {
       </main>
 
       <GameOverModal
-        open={phase === 'playing' && result.over && !modalDismissed}
+        open={resultKey !== null && dismissedResultKey !== resultKey}
         result={result}
-        onClose={() => setModalDismissed(true)}
+        onClose={handleCloseModal}
         onNewGame={handleRestart}
         onAnalyze={handleAnalyzeCurrentGame}
         onMainMenu={handleReturnToEditor}

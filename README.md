@@ -57,7 +57,9 @@ No manual `gh-pages` branch or `npm run deploy` step needed — every push to
   recalculated from where the kings and rooks actually are as you edit.
 - **Play against Stockfish** — choose White, Black, or watch it play both
   sides; six named difficulty tiers plus a fully manual Custom mode; adjustable
-  thinking time; standard or custom clocks, or no clock at all.
+  thinking time; standard or custom clocks, or no clock at all. You can queue a
+  **premove** while Stockfish is thinking (it's played the moment the engine
+  has moved, if it's still legal), and take moves back with undo/redo.
 - **Two players, one device** — a local pass-and-play mode with no engine
   involved at all. The board stays put; the pieces turn 180° to face whoever
   is about to move.
@@ -111,6 +113,15 @@ talking to the app purely over UCI text commands (`position fen ...`,
 `go movetime ...`, `bestmove ...`) — see `src/lib/stockfishClient.js`. Nothing
 about chess rules or move legality lives in the engine layer; chess.js is always
 the source of truth for what's legal, what's checkmate, etc.
+
+That single-threaded build is strict about timing: while a search is running —
+including the moment between `stop` and its final `bestmove` — any other command
+(`setoption`, `isready`, `ucinewgame`, a new `go`) can crash it for good. The
+client therefore runs one search at a time: a newer request waits until the
+previous search has reported its `bestmove`, options are only sent while the
+engine is idle, and a watchdog reports an engine that stops answering (the app
+then offers a "Restart engine" button). Analysis for the eval bar and game
+review always runs at full strength, whatever handicap the last move used.
 
 It's the **single-threaded** WASM build specifically because GitHub Pages can't
 send the `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` headers a
@@ -175,7 +186,9 @@ opposing-color pieces that side has taken off the board — along with that
 side's own signed point differential using the standard 1/3/3/5/9 point values
 (`src/lib/material.js`). This is derived purely by comparing the current
 position's piece counts to a full starting army, so it works identically for
-live play, review, and any pasted PGN.
+live play, review, and any pasted PGN. The point differential is counted from
+the pieces actually on the board, and a pawn that promoted isn't shown as a
+captured trophy, so a promotion counts for exactly what it's worth.
 
 ### Piece sets
 
@@ -224,8 +237,16 @@ The layout, not just the board, is designed for a phone browser:
 Works like Lichess's board editor. Before a game starts, the position is
 validated with chess.js (which already rejects most illegal setups —
 missing/duplicate kings, pawns on the back rank, malformed FEN, ...); this app
-adds one more check chess.js doesn't do itself, that the side *not* to move
-isn't already in check.
+adds the checks chess.js doesn't do itself: that the side *not* to move isn't
+already in check, and that the piece counts are possible (at most 8 pawns and
+16 pieces a side, and no more promoted pieces than missing pawns).
+
+Castling checkboxes are only enabled for rights the position can actually have
+(king and rook on their home squares). A right you switch off stays off while
+you keep editing; one that becomes possible again (say, you put the rook back)
+switches itself on. Impossible rights are never passed on — Stockfish trusts
+them blindly, and a castling right with no rook to castle with sends it into an
+endless loop. Typed or pasted FEN text is checked before it's loaded.
 
 ## Known scope decisions
 
@@ -240,8 +261,11 @@ rather than half-finishing more:
   are fully keyboard operable, but moving pieces on the board itself is
   drag/tap-based, as on most chess sites.
 - Stockfish "resigning" isn't modeled — only the human player can resign.
-- A flagged clock always loses, even in the (rare) case the opponent has no
-  possible way to checkmate — most casual chess clocks work this way too.
+- Running out of time loses, except against a bare king (which can never
+  checkmate), where it's a draw. Rarer "can't possibly mate" cases, such as a
+  lone knight against a queen, still count as a loss on time.
+- After checkmate, stalemate or a draw you can still undo and play on; after a
+  resignation or a loss on time the game is final (start a new one instead).
 
 ## License
 

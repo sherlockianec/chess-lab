@@ -5,7 +5,15 @@ const OPTIONS = [
   { id: 'watch', label: 'Watch' },
 ]
 
-export default function PlayerPanel({ playerColor, onChange, engineMovesFirst, onEngineMovesFirstChange }) {
+/**
+ * `sideToMove` ('w' | 'b') is who moves first in the position being set up. The
+ * "Stockfish plays your first move" option only does anything when that's the
+ * human's own color, so it's only offered then.
+ */
+export default function PlayerPanel({ playerColor, onChange, engineMovesFirst, onEngineMovesFirstChange, sideToMove }) {
+  const humanMovesFirst =
+    (playerColor === 'white' && sideToMove === 'w') || (playerColor === 'black' && sideToMove === 'b')
+
   return (
     <section className="panel-section" aria-label="Player">
       <h2 className="panel-heading">Player</h2>
@@ -25,17 +33,19 @@ export default function PlayerPanel({ playerColor, onChange, engineMovesFirst, o
       </div>
       {playerColor === 'human' && (
         <p className="hint-text">
-          Two people, one device — no engine involved. The board flips to face whoever's turn it is.
+          Two people, one device — no engine involved. The board stays put; the pieces turn to face whoever's move it
+          is.
         </p>
       )}
-      {playerColor !== 'watch' && playerColor !== 'human' && (
+      {playerColor === 'watch' && <p className="hint-text">Stockfish plays both sides.</p>}
+      {humanMovesFirst && (
         <label className="checkbox-label">
           <input
             type="checkbox"
             checked={engineMovesFirst}
             onChange={(e) => onEngineMovesFirstChange(e.target.checked)}
           />
-          Let Stockfish play the first move
+          Let Stockfish play your first move for you
         </label>
       )}
     </section>

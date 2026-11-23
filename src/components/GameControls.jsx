@@ -5,6 +5,7 @@ export default function GameControls({
   onRedo,
   onRestart,
   onResign,
+  canResign = true,
   onReturnToEditor,
   gameOver,
   showDests,
@@ -31,7 +32,7 @@ export default function GameControls({
       </div>
 
       <div className="button-row">
-        {!gameOver && (
+        {!gameOver && canResign && (
           <button type="button" className="btn btn--danger" onClick={onResign}>
             Resign
           </button>

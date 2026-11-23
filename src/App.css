@@ -177,8 +177,12 @@
 .clock.is-flagged {
   border-color: var(--danger);
 }
-.clock.is-flagged .clock__time {
+.clock.is-flagged .clock__time,
+.clock.is-low .clock__time {
   color: var(--danger-bright);
+}
+.clock.is-low.is-active {
+  border-color: var(--danger);
 }
 
 .board-area {
@@ -293,6 +297,13 @@
   text-align: center;
   max-width: 520px;
   margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.engine-error p {
+  margin: 0;
 }
 
 /* Promotion picker ----------------------------------------------------------- */
@@ -576,6 +587,13 @@
   height: 15px;
   flex-shrink: 0;
 }
+.checkbox-label.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.checkbox-label.is-disabled input {
+  cursor: not-allowed;
+}
 
 .checkbox-grid {
   display: grid;
@@ -725,8 +743,9 @@ input[type='range'] {
 }
 .move-history__num {
   color: var(--text-muted);
-  width: 24px;
+  min-width: 24px;
   flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 .move-history__san {
   flex: 1;
@@ -871,6 +890,13 @@ input[type='range'] {
   background: var(--gold);
   color: #211705;
   font-weight: 700;
+}
+.move-history__move--placeholder {
+  cursor: default;
+  color: var(--text-muted);
+}
+.move-history__move--placeholder:hover {
+  background: transparent;
 }
 
 /* Move quality badges ---------------------------------------------------- */

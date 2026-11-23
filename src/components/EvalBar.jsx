@@ -6,8 +6,14 @@ export default function EvalBar({ evaluation, visible }) {
   let label = '0.0'
 
   if (evaluation && typeof evaluation.mate === 'number') {
-    whitePercent = evaluation.mate > 0 ? 99 : 1
-    label = `M${Math.abs(evaluation.mate)}`
+    if (evaluation.final) {
+      // The position on the board already is checkmate: show the result, not "M1".
+      whitePercent = evaluation.mate > 0 ? 100 : 0
+      label = evaluation.mate > 0 ? '1-0' : '0-1'
+    } else {
+      whitePercent = evaluation.mate > 0 ? 99 : 1
+      label = `M${Math.abs(evaluation.mate)}`
+    }
   } else if (evaluation && typeof evaluation.cp === 'number') {
     const pawns = evaluation.cp / 100
     // A saturating curve: small edges move the bar a little, big ones approach the
