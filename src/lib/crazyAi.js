@@ -48,7 +48,14 @@ function orderMoves(state, moves) {
 
 const isCapture = (state, m) => m.enPassant !== undefined || !!state.board[m.to] || m.promo === 'q'
 
-export function chooseMove(state, { timeMs = 900, maxDepth = 6 } = {}) {
+/**
+ * Searches the position for up to `timeMs` (and at most `maxDepth` moves
+ * ahead). Returns { move, score, mate }: `score` is in centipawns from the side
+ * to move's point of view, and `mate` is set (moves until mate, negative when
+ * the side to move is the one getting mated) when the search found a forced
+ * mate or a forced loss of every piece.
+ */
+export function search(state, { timeMs = 900, maxDepth = 8 } = {}) {
   const deadline = Date.now() + timeMs
   let nodes = 0
   const tick = () => {
@@ -71,7 +78,7 @@ export function chooseMove(state, { timeMs = 900, maxDepth = 6 } = {}) {
     return alpha
   }
 
-  function search(s, depth, alpha, beta, ply) {
+  function negamax(s, depth, alpha, beta, ply) {
     tick()
     if (countPieces(s.board, s.turn) === 0) return -MATE + ply
     const moves = legalMoves(s)
@@ -79,7 +86,7 @@ export function chooseMove(state, { timeMs = 900, maxDepth = 6 } = {}) {
     if (depth === 0) return quiesce(s, alpha, beta, 4)
     let best = -Infinity
     for (const m of orderMoves(s, moves)) {
-      const v = -search(applyMove(s, m), depth - 1, -beta, -alpha, ply + 1)
+      const v = -negamax(applyMove(s, m), depth - 1, -beta, -alpha, ply + 1)
       if (v > best) best = v
       if (v > alpha) alpha = v
       if (alpha >= beta) break
@@ -88,15 +95,16 @@ export function chooseMove(state, { timeMs = 900, maxDepth = 6 } = {}) {
   }
 
   let rootMoves = orderMoves(state, legalMoves(state))
-  if (rootMoves.length === 0) return null
+  if (rootMoves.length === 0) return { move: null, score: 0, mate: null }
   let bestMove = rootMoves[0]
+  let bestScore = null
   for (let depth = 1; depth <= maxDepth; depth++) {
     try {
       let alpha = -Infinity
       let depthBest = null
       const scored = []
       for (const m of rootMoves) {
-        const v = -search(applyMove(state, m), depth - 1, -Infinity, -alpha, 1)
+        const v = -negamax(applyMove(state, m), depth - 1, -Infinity, -alpha, 1)
         scored.push([v, m])
         if (v > alpha) {
           alpha = v
@@ -104,14 +112,41 @@ export function chooseMove(state, { timeMs = 900, maxDepth = 6 } = {}) {
         }
       }
       bestMove = depthBest ?? bestMove
+      bestScore = alpha
       // Search the best moves of this round first next time.
       rootMoves = scored.sort((a, b) => b[0] - a[0]).map((x) => x[1])
-      if (alpha >= MATE - 100) break
+      if (Math.abs(alpha) >= MATE - 100) break
     } catch (e) {
       if (e instanceof Timeout) break
       throw e
     }
   }
-  return bestMove
+  if (bestScore === null) bestScore = -evaluate(applyMove(state, bestMove))
+  let mate = null
+  if (bestScore >= MATE - 100) mate = Math.ceil((MATE - bestScore) / 2)
+  else if (bestScore <= -MATE + 100) mate = -Math.ceil((MATE + bestScore) / 2)
+  return { move: bestMove, score: bestScore, mate }
 }
 
+/**
+ * Difficulty levels, using the same names as Classic chess. Lower levels look
+ * fewer moves ahead and sometimes play a random legal move on purpose.
+ */
+export const CRAZY_LEVELS = {
+  beginner: { maxDepth: 1, randomMoveChance: 0.4 },
+  easy: { maxDepth: 2, randomMoveChance: 0.18 },
+  medium: { maxDepth: 3, randomMoveChance: 0 },
+  hard: { maxDepth: 4, randomMoveChance: 0 },
+  expert: { maxDepth: 6, randomMoveChance: 0 },
+  maximum: { maxDepth: 30, randomMoveChance: 0 },
+}
+
+/** Returns { move, score, mate } like search(); score is null for a deliberately random move. */
+export function chooseMove(state, { timeMs = 900, level = 'medium' } = {}) {
+  const { maxDepth, randomMoveChance } = CRAZY_LEVELS[level] ?? CRAZY_LEVELS.medium
+  if (randomMoveChance > 0 && Math.random() < randomMoveChance) {
+    const moves = legalMoves(state)
+    if (moves.length) return { move: moves[Math.floor(Math.random() * moves.length)], score: null, mate: null }
+  }
+  return search(state, { timeMs, maxDepth })
+}

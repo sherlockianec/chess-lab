@@ -38,9 +38,11 @@ export default function GameOverModal({ open, result, onClose, onNewGame, onAnal
           <button type="button" className="btn btn--primary" onClick={onNewGame} ref={primaryRef}>
             New game
           </button>
-          <button type="button" className="btn btn--ghost" onClick={onAnalyze}>
-            Analyze game
-          </button>
+          {onAnalyze && (
+            <button type="button" className="btn btn--ghost" onClick={onAnalyze}>
+              Analyze game
+            </button>
+          )}
           <button type="button" className="btn btn--ghost" onClick={onMainMenu}>
             Main menu
           </button>
