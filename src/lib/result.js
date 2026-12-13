@@ -24,6 +24,14 @@ export function describeResult(result) {
       return { headline: 'Draw', detail: 'threefold repetition', sentence: 'Draw — threefold repetition.' }
     case 'fifty-move':
       return { headline: 'Draw', detail: 'fifty-move rule', sentence: 'Draw — fifty-move rule.' }
+    case 'no-pieces':
+      return {
+        headline: `${winner} wins`,
+        detail: `${loser} has no pieces left`,
+        sentence: `${loser} has no pieces left — ${winner} wins.`,
+      }
+    case 'kings-only':
+      return { headline: 'Draw', detail: 'only the kings are left', sentence: 'Draw — only the kings are left.' }
     case 'resignation':
       return { headline: `${winner} wins`, detail: `${loser} resigned`, sentence: `${loser} resigned — ${winner} wins.` }
     case 'timeout':
