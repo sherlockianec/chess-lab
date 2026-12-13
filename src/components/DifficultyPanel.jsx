@@ -1,6 +1,16 @@
 import { DIFFICULTY_TIERS } from '../lib/difficulty.js'
 
-export default function DifficultyPanel({ tierId, onTierChange, movetimeMs, onMovetimeChange, custom, onCustomChange }) {
+export default function DifficultyPanel({
+  tierId,
+  onTierChange,
+  movetimeMs,
+  onMovetimeChange,
+  custom,
+  onCustomChange,
+  allowCustom = true,
+  showElo = true,
+  note = 'Engine strength also depends on your device — these levels are a guide, not a guaranteed rating.',
+}) {
   const isCustom = tierId === 'custom'
   const tierIndex = DIFFICULTY_TIERS.findIndex((t) => t.id === tierId)
   const tier = tierIndex >= 0 ? DIFFICULTY_TIERS[tierIndex] : null
@@ -28,7 +38,8 @@ export default function DifficultyPanel({ tierId, onTierChange, movetimeMs, onMo
 
       {tier && (
         <p className="hint-text">
-          <strong>{tier.label}</strong> · {tier.eloHint} Elo (approximate) — {tier.description}
+          <strong>{tier.label}</strong>
+          {showElo ? ` · ${tier.eloHint} Elo (approximate)` : ''} — {tier.description}
         </p>
       )}
 
@@ -46,16 +57,18 @@ export default function DifficultyPanel({ tierId, onTierChange, movetimeMs, onMo
         </label>
       )}
 
-      <label className="checkbox-label">
-        <input
-          type="checkbox"
-          checked={isCustom}
-          onChange={(e) => onTierChange(e.target.checked ? 'custom' : 'medium')}
-        />
-        Custom (manual Elo / skill / depth)
-      </label>
+      {allowCustom && (
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={isCustom}
+            onChange={(e) => onTierChange(e.target.checked ? 'custom' : 'medium')}
+          />
+          Custom (manual Elo / skill / depth)
+        </label>
+      )}
 
-      {isCustom && (
+      {allowCustom && isCustom && (
         <div className="custom-difficulty">
           <label className="checkbox-label">
             <input
@@ -88,7 +101,12 @@ export default function DifficultyPanel({ tierId, onTierChange, movetimeMs, onMo
               max={20}
               step={1}
               value={custom.skillLevel}
-              onChange={(e) => onCustomChange({ ...custom, skillLevel: Number(e.target.value) })}
+              onChange={(e) =>
+                onCustomChange({
+                  ...custom,
+                  skillLevel: Number(e.target.value),
+                })
+              }
             />
           </label>
 
@@ -134,16 +152,19 @@ export default function DifficultyPanel({ tierId, onTierChange, movetimeMs, onMo
                 max={30000}
                 step={50}
                 value={custom.movetimeMs}
-                onChange={(e) => onCustomChange({ ...custom, movetimeMs: Number(e.target.value) })}
+                onChange={(e) =>
+                  onCustomChange({
+                    ...custom,
+                    movetimeMs: Number(e.target.value),
+                  })
+                }
               />
             </label>
           )}
         </div>
       )}
 
-      <p className="hint-text hint-text--muted">
-        Engine strength also depends on your device — these levels are a guide, not a guaranteed rating.
-      </p>
+      <p className="hint-text hint-text--muted">{note}</p>
     </section>
   )
 }

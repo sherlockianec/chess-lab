@@ -19,6 +19,7 @@ import CopyButton from './components/CopyButton.jsx'
 import CapturedPiecesBar from './components/CapturedPiecesBar.jsx'
 import MoveQualityMarker from './components/MoveQualityMarker.jsx'
 import CrazyChess from './components/CrazyChess.jsx'
+import AppearancePanel from './components/AppearancePanel.jsx'
 import { useChessGame } from './hooks/useChessGame.js'
 import { useStockfish } from './hooks/useStockfish.js'
 import { useClock } from './hooks/useClock.js'
@@ -534,7 +535,7 @@ export default function App() {
       </nav>
 
       {settings.mode === 'crazy' ? (
-        <CrazyChess pieceSet={settings.pieceSet} />
+        <CrazyChess settings={settings} setSettings={setSettings} />
       ) : (
       <>
       <main className={`app-main${phase === 'setup' ? ' app-main--setup' : ''}`}>
@@ -681,46 +682,10 @@ export default function App() {
                 />
               )}
               <PgnImportPanel onImport={handleImportPgn} />
-              <section className="panel-section" aria-label="Appearance">
-                <h2 className="panel-heading">Appearance</h2>
-                <fieldset className="field-group">
-                  <legend>Piece set</legend>
-                  <div className="segmented" role="radiogroup" aria-label="Piece set">
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={settings.pieceSet === 'classic'}
-                      className={`segmented__option${settings.pieceSet === 'classic' ? ' is-selected' : ''}`}
-                      onClick={() => setSettings((s) => ({ ...s, pieceSet: 'classic' }))}
-                    >
-                      Classic
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={settings.pieceSet === 'newfigures'}
-                      className={`segmented__option${settings.pieceSet === 'newfigures' ? ' is-selected' : ''}`}
-                      onClick={() => setSettings((s) => ({ ...s, pieceSet: 'newfigures' }))}
-                    >
-                      New Figures
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={settings.pieceSet === 'uzbek'}
-                      className={`segmented__option${settings.pieceSet === 'uzbek' ? ' is-selected' : ''}`}
-                      onClick={() => setSettings((s) => ({ ...s, pieceSet: 'uzbek' }))}
-                    >
-                      Uzbek Lab
-                    </button>
-                  </div>
-                  <p className="hint-text hint-text--muted">{{
-                      classic: 'The familiar black-and-white pieces.',
-                      newfigures: 'A redrawn minimalist set with domed king, star finials and a fortress-tower rook.',
-                      uzbek: 'Classic shapes woven from Uzbek adras (White) and atlas (Black) silk patterns.',
-                    }[settings.pieceSet] ?? ''}</p>
-                </fieldset>
-              </section>
+              <AppearancePanel
+                pieceSet={settings.pieceSet}
+                onChange={(pieceSet) => setSettings((s) => ({ ...s, pieceSet }))}
+              />
               <button type="button" className="btn btn--primary btn--large" onClick={handleStartGame}>
                 Start game
               </button>

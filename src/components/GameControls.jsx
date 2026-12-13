@@ -14,6 +14,7 @@ export default function GameControls({
   onToggleShowEval,
   showHistory,
   onToggleShowHistory,
+  evalLabel = 'Show engine evaluation',
 }) {
   return (
     <section className="panel-section" aria-label="Game controls">
@@ -49,7 +50,7 @@ export default function GameControls({
         </label>
         <label className="checkbox-label">
           <input type="checkbox" checked={showEval} onChange={(e) => onToggleShowEval(e.target.checked)} />
-          Show engine evaluation
+          {evalLabel}
         </label>
         <label className="checkbox-label">
           <input type="checkbox" checked={showHistory} onChange={(e) => onToggleShowHistory(e.target.checked)} />
