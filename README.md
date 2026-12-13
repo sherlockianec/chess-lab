@@ -50,6 +50,14 @@ No manual `gh-pages` branch or `npm run deploy` step needed — every push to
 
 ## Features
 
+- **Crazy chess** — switch to *Crazy chess* at the top of the page to set up
+  any mix of pieces (20 pawns against 2 queens, 15 knights against 15
+  bishops...) on a board from 8×8 up to 16×16, picked with a slider. Pieces
+  move the normal way; each side may have one king or none. A side with a king
+  loses by checkmate, a side without one loses when all its pieces are gone.
+  Play two players on one device, or against a small built-in computer
+  (Stockfish only plays standard 8×8 chess).
+
 - **Position editor** — drag pieces from the palette onto the board, or tap a
   piece then tap a square to place it without dragging; drag pieces off the
   board (or use the eraser) to remove them. Side to move, castling rights, and

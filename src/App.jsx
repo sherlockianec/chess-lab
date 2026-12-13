@@ -18,6 +18,7 @@ import PgnImportPanel from './components/PgnImportPanel.jsx'
 import CopyButton from './components/CopyButton.jsx'
 import CapturedPiecesBar from './components/CapturedPiecesBar.jsx'
 import MoveQualityMarker from './components/MoveQualityMarker.jsx'
+import CrazyChess from './components/CrazyChess.jsx'
 import { useChessGame } from './hooks/useChessGame.js'
 import { useStockfish } from './hooks/useStockfish.js'
 import { useClock } from './hooks/useClock.js'
@@ -48,6 +49,7 @@ const DEFAULT_SETTINGS = {
   showHistory: true,
   theme: 'dark', // 'dark' | 'light'
   pieceSet: 'classic', // 'classic' | 'newfigures' | 'uzbek'
+  mode: 'classic', // 'classic' | 'crazy'
 }
 
 const THEME_COLORS = { dark: '#0d1a2a', light: '#f2ead9' }
@@ -384,6 +386,22 @@ export default function App() {
     setPhase('review')
   }
 
+  // Switching to Crazy chess drops any classic game or review in progress and
+  // stops the engine, so nothing keeps thinking or ticking out of sight.
+  const handleLeaveForCrazy = () => {
+    engine.stop()
+    review.clear()
+    setPendingPromotion(null)
+    setActiveTool(null)
+    setResignedBy(null)
+    if (phase === 'playing') {
+      const fen = result.over ? game.startFen : game.fen
+      setInitialEditorFen(fen)
+      setSettings((s) => ({ ...s, editorFen: fen }))
+    }
+    setPhase('setup')
+  }
+
   const handleExitReview = () => {
     review.clear()
     setPhase('setup')
@@ -491,6 +509,34 @@ export default function App() {
         </button>
       </header>
 
+      <nav className="mode-switch" aria-label="Game mode">
+        <div className="segmented" role="radiogroup" aria-label="Game mode">
+          {[
+            ['classic', 'Classic chess'],
+            ['crazy', 'Crazy chess'],
+          ].map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              role="radio"
+              aria-checked={settings.mode === mode}
+              className={`segmented__option${settings.mode === mode ? ' is-selected' : ''}`}
+              onClick={() => {
+                if (mode === settings.mode) return
+                if (mode === 'crazy') handleLeaveForCrazy()
+                setSettings((s) => ({ ...s, mode }))
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      {settings.mode === 'crazy' ? (
+        <CrazyChess pieceSet={settings.pieceSet} />
+      ) : (
+      <>
       <main className={`app-main${phase === 'setup' ? ' app-main--setup' : ''}`}>
         <div className="board-column">
           <CapturedPiecesBar
@@ -758,6 +804,8 @@ export default function App() {
         onAnalyze={handleAnalyzeCurrentGame}
         onMainMenu={handleReturnToEditor}
       />
+      </>
+      )}
     </div>
   )
 }
